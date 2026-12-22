@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ESP32 Controller</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/script.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <p class="eyebrow">LOCAL CONTROL</p>
+        <h1>ESP32 Controller</h1>
+      </div>
+      <span class="connection" id="connection" role="status">Connecting…</span>
+    </header>
+    <p id="message" class="message" role="status" hidden></p>
+    <div class="controls">
+      <section class="panel">
+        <h2>LED control</h2>
+        <div class="led-display">
+          <span id="ledLight" class="led-light" aria-hidden="true"></span>
+          <div><p class="label">Current state</p><p id="ledState" class="value">—</p></div>
+        </div>
+        <div class="buttons">
+          <button type="button" id="powerOn" class="primary" disabled>Power ON</button>
+          <button type="button" id="powerOff" class="secondary" disabled>Power OFF</button>
+        </div>
+      </section>
+      <section class="panel">
+        <h2>Touch counter</h2>
+        <p id="touchCount" class="counter">—</p>
+        <p class="label">Touches since startup</p>
+      </section>
+    </div>
+    <section class="panel">
+      <div class="section-title"><h2>Connected devices</h2><span id="deviceCount" class="label">—</span></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>MAC address</th><th>IP address</th><th>Access</th></tr></thead>
+          <tbody id="clientRows"><tr><td colspan="3">Loading devices…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="label" id="clientsMessage" role="status"></p>
+    </section>
+    <details class="panel">
+      <summary>Performance test</summary>
+      <p class="label">Record 10 status-request round trips from this device. Repeat at each required distance.</p>
+      <button type="button" id="measure" class="secondary" disabled>Measure latency (10 requests)</button>
+      <p id="latencyResult" role="status" aria-live="polite"></p>
+    </details>
+    <footer>Status polls every 750 ms · Device list every 3 seconds</footer>
+  </main>
+</body>
+</html>
