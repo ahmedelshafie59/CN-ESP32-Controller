@@ -20,6 +20,7 @@ CLIENTS = [
 ]
 ASSETS = {
     "/": ("index.html", "text/html"),
+    "/index.html": ("index.html", "text/html"),
     "/style.css": ("style.css", "text/css"),
     "/script.js": ("script.js", "application/javascript"),
 }
@@ -41,34 +42,45 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":
+            self.wfile.write(data)
 
     def send_json(self, status, data):
         self.send_data(status, json.dumps(data), "application/json")
 
+    @property
+    def route_path(self):
+        return self.path.split("?", 1)[0]
+
     def denied(self):
         if not self.server.deny:
             return False
-        if self.path.startswith("/api/"):
+        if self.route_path.startswith("/api/"):
             self.send_json(403, {"error": "Forbidden"})
         else:
             page = (WWW / "403.html").read_text(encoding="utf-8")
             self.send_data(403, page.replace("{{MAC_ADDRESS}}", html.escape(DEMO_MAC)), "text/html")
         return True
 
+    def unsupported_method(self):
+        if not self.denied():
+            self.send_json(404, {"error": "Not found"})
+
+    do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = unsupported_method
+
     def do_GET(self):
         if self.denied():
             return
-        if self.path in ASSETS:
-            filename, content_type = ASSETS[self.path]
+        if self.route_path in ASSETS:
+            filename, content_type = ASSETS[self.route_path]
             self.send_data(200, (WWW / filename).read_bytes(), content_type)
-        elif self.path == "/api/status":
+        elif self.route_path == "/api/status":
             with LOCK:
                 data = STATE.copy()
             self.send_json(200, data)
-        elif self.path == "/api/clients":
+        elif self.route_path == "/api/clients":
             self.send_json(200, CLIENTS)
-        elif self.path == "/demo":
+        elif self.route_path == "/demo":
             self.send_data(200, DEMO, "text/html")
         else:
             self.send_json(404, {"error": "Not found"})
@@ -76,12 +88,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.denied():
             return
-        if self.path == "/demo/touch":
+        if self.route_path == "/demo/touch":
             with LOCK:
                 STATE["touches"] += 1
                 data = STATE.copy()
             self.send_json(200, data)
-        elif self.path == "/api/led":
+        elif self.route_path == "/api/led":
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 1024:

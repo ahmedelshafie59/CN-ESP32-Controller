@@ -33,7 +33,7 @@ class MockTests(unittest.TestCase):
                 return exc.code, exc.read().decode()
 
     def test_assets(self):
-        for path, snippet in [("/", "ESP32 Controller"), ("/style.css", "@media"),
+        for path, snippet in [("/", "ESP32 Controller"), ("/?utm_source=chatgpt.com", "ESP32 Controller"), ("/style.css", "@media"),
                               ("/script.js", "/api/status"), ("/demo", "Simulate one touch")]:
             status, body = self.call(path)
             self.assertEqual(status, 200)
@@ -59,6 +59,8 @@ class MockTests(unittest.TestCase):
         for bad in (b"hello", b"[]", b'{"state":"maybe"}'):
             self.assertEqual(self.call("/api/led", bad)[0], 400)
         self.assertEqual(self.call("/unknown")[0], 404)
+        self.assertEqual(self.call("/api/status", method="PUT")[0], 404)
+        self.assertEqual(self.call("/api/status", method="HEAD")[0], 404)
 
     def test_denial(self):
         self.server.deny = True
