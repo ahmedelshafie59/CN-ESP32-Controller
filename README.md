@@ -8,12 +8,12 @@ An ESP32 creates its own WPA2 Wi-Fi network and serves a mobile dashboard at `ht
 
 | Part | State |
 |---|---|
-| LED and touch counter (`src/hardware.py`) | Written, to be tested on the board |
-| HTTP API (`src/http_api.py`) | Written, to be tested on the board |
-| Dashboard and 403 page (`www/`) | Written, developed against a mock server |
-| Wi-Fi and TCP server (`src/server.py`) | Starter version replies `hello`; not yet connected to the API |
-| Serving `style.css`, `script.js` and `403.html` | Still to do in `http_api.py` |
-| MAC allow-list | Still to do in the server |
+| LED and touch counter (`src/hardware.py`) | Integrated; simulated tests passed; physical test pending |
+| HTTP API (`src/http_api.py`) | Integrated; tested over local TCP with simulated hardware |
+| Dashboard and 403 page (`www/`) | Frontend unchanged; real API serves all assets |
+| Wi-Fi and TCP server (`src/server.py`) | Integrated; local TCP tests passed; ESP32 Wi-Fi test pending |
+| Serving `style.css`, `script.js` and `403.html` | Implemented and tested locally |
+| MAC allow-list | Implemented; add real MACs in private board config |
 | Performance measurements | Not yet taken |
 
 ## Repository layout
@@ -26,6 +26,9 @@ An ESP32 creates its own WPA2 Wi-Fi network and serves a mobile dashboard at `ht
 | `www/` | `index.html`, `style.css`, `script.js`, `403.html` |
 | `mock_server.py` | Fake ESP32 for developing the dashboard on a laptop |
 | `test_mock.py` | Automated tests of the mock server |
+| `test_integration.py` | Actual server/API tests with real local TCP and simulated ESP32 hardware |
+| `src/local_config.example.py` | Example configuration (copy to private `local_config.py`) |
+| `.gitignore` | Ignores private configuration and Python cache files |
 | `PERFORMANCE.md` | Tables for the measurements |
 
 ## Team
@@ -46,16 +49,45 @@ An ESP32 creates its own WPA2 Wi-Fi network and serves a mobile dashboard at `ht
 
 ### Board
 
-1. Flash MicroPython 1.29.0 or newer using Thonny.
+1. Flash MicroPython 1.29.0 or newer (use the ESP32 build with station IP lookup) using Thonny.
 2. Check the version: `import os; os.uname()`.
-3. Copy the files from `src/` and the four files from `www/` into the **top level** of the board.
-4. Do not touch the wire while the board starts, because it measures its touch baseline then.
-5. Run `server.py`. To start it automatically at power-on, save it on the board as `main.py`.
+3. Make a private copy of `src/local_config.example.py` named `local_config.py`.
+   Choose a strong shared Wi-Fi password and add your phones' and laptop's actual Wi-Fi MACs.
+   Keep the private file out of Git; an empty allow-list denies all users.
+4. Copy `server.py`, `hardware.py`, `http_api.py`, your private `local_config.py`,
+   and the four files from `www/` into the **top level** of the board.
+   Do not copy the PC test/mock files. Leave the touch wire untouched during calibration.
+5. For the demo, start from the Thonny MicroPython shell:
+
+   ```python
+   import server
+   ap = server.start_ap()
+   server.serve(ap)
+   ```
+
+6. For automatic startup, optionally create a board-only `main.py` containing
+   `import server; server.main()`. Use the shell method above when you need to
+   register the TA without rebooting.
+
+### Register the TA during the demo
+
+Let the TA join the Wi-Fi and open the dashboard to see their MAC in the 403 page.
+Stop the TCP loop with Ctrl+C in Thonny (do not reset the board), then run:
+
+```python
+server.register_mac("aa:bb:cc:dd:ee:ff")  # Replace with the TA's actual MAC.
+server.serve(ap)
+```
+
+Reload the TA's browser. The in-memory allow-list changes without a board reboot;
+to keep this MAC permanently, also update the private config file before the next
+reset. If a client shows an unknown MAC, check the board firmware and `ap.status("stations")`;
+do not bypass access checks.
 
 ### Phones
 
 1. Turn off the random MAC address for this network: set Private Wi-Fi Address to Off or Fixed (iPhone), or choose Use device MAC (Android).
-2. Join `CN-TeamNN`.
+2. Join `CN-Team12` (or your configured SSID).
 3. Open `http://192.168.4.1/`.
 
 ### Dashboard without a board
@@ -65,6 +97,16 @@ python mock_server.py
 ```
 
 Open `http://127.0.0.1:8000/`. Visit `/demo` to simulate a touch. Run `python mock_server.py --port 8001 --deny` to see the 403 page, and `python test_mock.py` to run the tests. The mock does not test the ESP32 code.
+
+Run both PC test suites from the repository root:
+
+```
+python test_mock.py
+python test_integration.py
+```
+
+The second suite runs the actual TCP server and HTTP API with simulated GPIO and
+station information. It does not prove that Wi-Fi or touch sensing works on the board.
 
 ## API
 
@@ -97,15 +139,15 @@ The ESP32's built-in DHCP server gives each phone an address in `192.168.4.x`. T
 
 ### TCP server
 
-The server is written on MicroPython's `socket` module and listens on port 80. The starter version handles one connection at a time, with a 2 s client timeout, and catches errors so that a disconnecting client does not stop it. The trade-off is that a silent client can delay others for up to 2 s.
+The server is written on MicroPython's `socket` module and listens on port 80. It uses nonblocking sockets and `select.poll()` to multiplex up to eight connections, with a two-second deadline for receiving a complete request and another two-second deadline for sending its reply. A slow or disconnected client does not block the others. Requests are limited to 8,192 bytes; responses are sent in chunks to handle partial socket writes.
 
 ### HTTP and JSON
 
-Each reply carries `Content-Length` and `Connection: close`, so every request uses its own short connection. `parse_request` waits until the headers and the whole body have arrived. The ESP32 holds the only copy of the LED state and touch count.
+Each reply carries `Content-Length`, `Cache-Control: no-store` and `Connection: close`, so every request uses its own short connection. `parse_request` waits until the headers and the whole body have arrived. The ESP32 holds the only copy of the LED state and touch count.
 
 ### Touch sensing
 
-The baseline is the average of 20 readings at startup. A timer reads the pin every 50 ms. A change above 30% counts one touch, and the next touch is counted only after the change falls below 15%. This stops one long touch from being counted repeatedly.
+The baseline is the average of 20 readings at startup. The nonblocking server loop checks the pin approximately every 50 ms without a hardware interrupt. Two consecutive samples above 30% change count one touch, and two below 15% mark release. This reduces noisy transitions and prevents repeated counts during a held touch. Very short taps can be missed; verify the thresholds and timing on the actual board.
 
 ### Dashboard
 
@@ -125,7 +167,7 @@ Limitations:
 
 ## Performance
 
-Each metric is measured at least 10 times. Raw values are in [PERFORMANCE.md](PERFORMANCE.md).
+Each metric must be measured at least 10 times on the physical ESP32; mock measurements do not count. Raw values are in [PERFORMANCE.md](PERFORMANCE.md).
 
 ### Latency of `GET /api/status`
 
